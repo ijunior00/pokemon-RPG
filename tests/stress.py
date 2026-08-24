@@ -16,9 +16,26 @@ import traceback
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-if not os.environ.get('DATABASE_URL'):
+_DB_URL = os.environ.get('DATABASE_URL')
+if not _DB_URL:
     print('ERRO: defina DATABASE_URL para um banco de teste descartável.')
     sys.exit(1)
+
+# GUARD ANTI-PRODUÇÃO: esta suíte É DESTRUTIVA (cria/apaga usuários, mesas,
+# estado). Antes a única proteção era o aviso no docstring — um DATABASE_URL
+# de produção colado por engano detonaria a mesa. Só roda contra host local.
+_prod_ok = os.environ.get('STRESS_ALLOW_REMOTE') == '1'
+if not _prod_ok:
+    import re as _re_guard
+    _host = (_re_guard.search(r'@([^/:?]+)', _DB_URL) or [None, ''])[1]
+    _local = ('', 'localhost', '127.0.0.1', '::1') + tuple(
+        h for h in [os.environ.get('HOSTNAME', '')] if h)
+    _is_socket = 'host=/' in _DB_URL or _DB_URL.startswith('postgresql:///')
+    if not _is_socket and _host not in _local:
+        print(f'ERRO: DATABASE_URL aponta para host remoto ({_host!r}). Esta '
+              'suíte é DESTRUTIVA — rode só em banco local descartável. Para '
+              'forçar mesmo assim, exporte STRESS_ALLOW_REMOTE=1.')
+        sys.exit(1)
 
 import app as appmod
 from app import app, socketio
@@ -392,13 +409,51 @@ def main():
     px.post('/register', data={'username': 'no me!<x>', 'password': 'senha12345',
                                'role': 'master'})
     check(S, 'username com caracteres inválidos é recusado', uid_of('no me!<x>') is None)
-    # lockout por conta: 5 falhas trancam o usuário (mesmo trocando de IP)
+    # lockout por (CONTA, IP): 5 falhas do MESMO ip trancam aquela origem
     import time as _t_
-    appmod._login_fails['alvo_lockout'] = [_t_.time()] * 5
-    _rl = px.post('/login', data={'username': 'alvo_lockout', 'password': 'x' * 8})
-    check(S, 'lockout por conta após 5 falhas de login',
-          'bloqueada' in _rl.get_data(as_text=True))
     appmod._login_fails.clear()
+    _atk_ip = {'REMOTE_ADDR': '203.0.113.7'}
+    for _ in range(5):
+        px.post('/login', data={'username': 'lusmar', 'password': 'errada!!'},
+                environ_base=_atk_ip)
+    _blk = px.post('/login', data={'username': 'lusmar', 'password': 'senha123'},
+                   environ_base=_atk_ip)
+    check(S, 'lockout após 5 falhas do mesmo IP',
+          any(k.startswith('lusmar|') for k in appmod._login_fails))
+    # resposta SEMPRE genérica (sem revelar "bloqueada" → sem enumeração)
+    check(S, 'login: resposta genérica, sem oráculo de bloqueio/enumeração',
+          'bloquead' not in _blk.get_data(as_text=True).lower())
+    # ANTI-DoS: o dono legítimo em OUTRO IP entra normalmente (não foi trancado)
+    _ok = px.post('/login', data={'username': 'lusmar', 'password': 'senha123'},
+                  environ_base={'REMOTE_ADDR': '198.51.100.42'})
+    check(S, 'lockout de um IP não tranca o dono em outro IP (anti-DoS)',
+          _ok.status_code == 302)
+    px.post('/logout')   # a linha acima logou o px como lusmar; desfaz (POST-only)
+    # conta inexistente dá a MESMA resposta genérica (sem enumeração)
+    _nx = px.post('/login', data={'username': 'nao_existe_zzz', 'password': 'x' * 8},
+                  environ_base={'REMOTE_ADDR': '198.51.100.99'})
+    check(S, 'login: conta inexistente responde igual a senha errada',
+          'incorreto' in _nx.get_data(as_text=True).lower())
+    appmod._login_fails.clear()
+
+    # ── /logout exige POST (GET deslogava via CSRF de <img>) ──
+    check(S, 'logout via GET é recusado (405)', m.get('/logout').status_code == 405)
+
+    # ── reset de senha do mestre exige ≥ 8 (era 4) ──
+    _rp = m.post(f'/master/players/{u1}/reset-password', json={'password': 'abc123'})
+    check(S, 'reset de senha < 8 é recusado', _rp.status_code == 400)
+
+    # ── XSS: texto livre do jogador chega SANITIZADO ao estado (sem < >) ──
+    p1.post('/api/roll', json={'kind': 'die', 'die': 20,
+                               'note': '<img src=x onerror=alert(1)>'})
+    _last_roll = None
+    for _ev in reversed(msio.get_received()):
+        if _ev.get('name') == 'free_roll':
+            _last_roll = _ev['args'][0]; break
+    check(S, 'XSS: note de rolagem chega sem < >',
+          bool(_last_roll) and '<' not in _last_roll.get('note', '')
+          and '>' not in _last_roll.get('note', ''),
+          str(_last_roll and _last_roll.get('note')))
     for c in (msio, s1, s2):
         c.get_received()
 

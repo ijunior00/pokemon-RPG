@@ -1031,7 +1031,7 @@ socket.on('free_roll', (r) => {
     const rollStr = r.kind === 'die' ? `d${r.sides}(${r.roll})`
         : `d20(${r.roll})${nat} ${sign}${r.bonus}${r.proficient ? ' (prof.)' : ''}`;
     const cdStr = (r.cd != null) ? ` <strong>${r.success ? '✅' : '❌'} vs CD ${r.cd}</strong>` : '';
-    const noteStr = r.note ? ` <em style="opacity:0.85;">— ${r.note}</em>` : '';
+    const noteStr = r.note ? ` <em style="opacity:0.85;">— ${escapeHtml(r.note)}</em>` : '';
     const card = document.createElement('div');
     card.style.cssText = 'padding:0.45rem 0.6rem;border-radius:8px;background:rgba(120,220,150,0.12);border:1px solid rgba(120,220,150,0.4);font-size:0.88rem;';
     card.innerHTML = `<strong>${r.player_name || 'Jogador'}</strong> — ${r.emoji || '🎲'} ` +
@@ -1235,7 +1235,7 @@ function renderGroupMonitor(view) {
         const bench = (c.side === 'ally' || view.villain)
             ? ` <span style="opacity:0.6;font-size:0.75rem;">· banco ${c.bench || 0}</span>` : '';
         const owner = (c.side === 'wild' && c.trainer_name)
-            ? ` <span style="opacity:0.65;font-size:0.75rem;">🎭 ${c.trainer_name}</span>` : '';
+            ? ` <span style="opacity:0.65;font-size:0.75rem;">🎭 ${escapeHtml(c.trainer_name)}</span>` : '';
         return `<div style="margin:0.25rem 0;font-size:0.85rem;">
             ${turn}${icon} <strong>${c.name}</strong> Nv.${c.level || '?'}${dead}${owner}
             <span style="opacity:0.7;">(${c.hp}/${c.maxHp})</span>${bench}
@@ -2089,7 +2089,7 @@ async function loadNpcs() {
                 </div>
             </div>
             <div class="npc-team" style="margin-top:0.4rem;">${teamHtml || '<em style="color:var(--muted);font-size:0.8rem">Sem time</em>'}</div>
-            ${n.notes ? `<p class="npc-notes" style="font-size:0.8rem;color:var(--muted);margin-top:0.25rem;">${n.notes}</p>` : ''}
+            ${n.notes ? `<p class="npc-notes" style="font-size:0.8rem;color:var(--muted);margin-top:0.25rem;">${escapeHtml(n.notes)}</p>` : ''}
             ${n.money ? `<p style="font-size:0.8rem;color:var(--muted);">₽${n.money}</p>` : ''}
             <div class="npc-diary hidden" style="margin-top:0.4rem;padding:0.5rem;background:var(--darker,rgba(0,0,0,0.2));border-radius:6px;font-size:0.8rem;max-height:160px;overflow-y:auto;">${diaryHtml}</div>
         </div>`;

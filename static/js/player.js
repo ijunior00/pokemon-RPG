@@ -248,7 +248,7 @@ function _gbCombatantHtml(c, isTurn) {
             ${spr ? `<img id="gb-spr-${c.cid}" src="${spr}" width="42" height="42" alt="" style="object-fit:contain;"${c.is_shiny ? ' class="sprite-shiny"' : ''}>` : ''}
             <div style="flex:1;">
                 <div style="font-weight:700;font-size:0.85rem;">${isTurn ? '▶️ ' : ''}${c.name}${c.fainted ? ' 💀' : ''}</div>
-                ${c.side === 'wild' && c.trainer_name ? `<div style="font-size:0.68rem;color:#ab47bc;font-weight:700;">🎭 ${c.trainer_name}${c.bench > 0 ? ` (+${c.bench} no time)` : ''}</div>` : ''}
+                ${c.side === 'wild' && c.trainer_name ? `<div style="font-size:0.68rem;color:#ab47bc;font-weight:700;">🎭 ${escapeHtml(c.trainer_name)}${c.bench > 0 ? ` (+${c.bench} no time)` : ''}</div>` : ''}
                 <div style="font-size:0.72rem;opacity:0.8;">Nv.${c.level || '?'} · ${c.hp}/${c.maxHp} HP</div>
             </div>
         </div>${_gbHpBar(c)}<div>${renderStageBadges(c.stat_stages)}</div></div>`;
@@ -1871,7 +1871,7 @@ function showCaptureTest(offer) {
     ov.innerHTML = `
         <div id="capture-test-card" style="max-width:420px;width:100%;background:var(--card-bg,#151b2b);border:2px solid var(--accent,#ffcb05);border-radius:16px;padding:1rem 1.2rem;text-align:center;box-shadow:0 12px 40px rgba(0,0,0,0.6);">
             <div style="font-weight:800;font-size:1.05rem;">🎯 Chance de Captura!</div>
-            ${offer.note ? `<div style="font-size:0.85rem;opacity:0.85;margin-top:0.3rem;">📜 ${offer.note}</div>` : ''}
+            ${offer.note ? `<div style="font-size:0.85rem;opacity:0.85;margin-top:0.3rem;">📜 ${escapeHtml(offer.note)}</div>` : ''}
             ${spr ? `<img src="${spr}" width="96" height="96" style="object-fit:contain;image-rendering:pixelated;margin-top:0.4rem;"${offer.shiny ? ' class="sprite-shiny"' : ''}>` : ''}
             <div style="font-weight:700;">${offer.shiny ? '✨ ' : ''}${offer.name} Nv.${offer.level}</div>
             <div style="font-size:0.8rem;opacity:0.8;margin-top:0.2rem;">CD de Captura: <strong>${offer.dc}</strong> · d20 + Afinidade + bônus da bola</div>
