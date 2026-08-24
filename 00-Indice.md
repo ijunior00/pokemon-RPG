@@ -46,7 +46,8 @@ mestre e jogadores, deploy no Render a partir do `main`.
 - [[Bugs-Resolvidos/curse-alvo-errado]] — debuff aplicado no lado errado
 - [[Bugs-Resolvidos/leech-seed-como-absorb]] — auto-detecção virou cura instantânea
 - [[Bugs-Resolvidos/modo-manual-mestre-nao-funcionava]] — cliente do jogador auto-jogava o selvagem; caminho do mestre preso no v2
-- [[Bugs-Resolvidos/auditoria-qa-exploits-client-side]] — captura/HP/cura/status forjados + PvP hijack (Lote 1 pronto; concorrência pendente)
+- [[Bugs-Resolvidos/auditoria-qa-exploits-client-side]] — captura/HP/cura/status forjados + PvP hijack (Lotes 1-3 no código: `_BATTLE_BUSY`, `_ECON_BUSY`, `save_users` por fingerprint)
+- [[Bugs-Resolvidos/auditoria-seguranca-xss-e-login]] — XSS jogador→mestre (escapeHtml + _clean_text + CSP parcial), DoS de login por (user,ip), avatar/logout/reset; multi-mesa deferido
 - [[Bugs-Resolvidos/evolucao-por-nivel-nunca-disparava]] — gatilho no nível do treinador + escala 5e sem ×5 + Pikachu evoluía sem pedra
 - [[Bugs-Resolvidos/cura-gratis-via-pivo-na-troca]] — HP de batalha não persistia no time; pivotar na troca curava de graça
 
