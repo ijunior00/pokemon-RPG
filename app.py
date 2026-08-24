@@ -76,6 +76,13 @@ def _security_headers(resp):
     resp.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
     resp.headers.setdefault('Permissions-Policy',
                             'camera=(), microphone=(), geolocation=()')
+    # CSP parcial (defesa em profundidade): trava plugins, base tag e
+    # enquadramento. NÃO restringe script-src ainda — os templates têm 139
+    # onclick inline + scripts inline, então script-src estrito quebraria o
+    # app. CSP estrito fica de follow-up (só ao divulgar amplamente); o XSS
+    # em si já é fechado por _clean_text (servidor) + escapeHtml (cliente).
+    resp.headers.setdefault('Content-Security-Policy',
+                            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
     if _ON_RENDER:
         resp.headers.setdefault('Strict-Transport-Security',
                                 'max-age=31536000; includeSubDomains')
@@ -103,6 +110,15 @@ def _rate_limit(max_calls: int, window_seconds: int, bucket: str = '') -> bool:
     calls.append(now)
     _rate_store[ip] = calls
     return len(calls) > max_calls
+
+
+def _clean_text(s, maxlen=120):
+    """Sanitiza texto LIVRE do usuário (note de rolagem, apelido, nome do
+    treinador) removendo os caracteres que abrem marcação HTML. Defesa em
+    profundidade contra XSS armazenado (jogador → sessão do mestre): o
+    cliente também escapa na hora de renderizar, mas aqui o dado já entra
+    sem `< >`, fechando o vetor mesmo que algum innerHTML esqueça de escapar."""
+    return str(s or '').replace('<', '').replace('>', '').strip()[:maxlen]
 
 # ============================================================
 # DATA LOADING (static data from JSON files)
@@ -1210,33 +1226,40 @@ def login():
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '')
 
-        # Bloqueio POR CONTA: 5 falhas em 10 min trancam o usuário-alvo,
-        # mesmo que o atacante troque de IP (força bruta distribuída)
-        uname_key = username.lower()
+        # Anti-brute-force por (CONTA, IP): 5 falhas em 10 min trancam aquela
+        # origem para aquela conta. A chave inclui o IP de propósito — antes
+        # era só o username, e 5 senhas erradas de QUALQUER IP trancavam o
+        # dono legítimo (DoS: dava para trancar o 'lusmar' no meio da sessão).
+        # Agora um atacante num IP não tranca o dono, que está em outro IP.
+        _fail_ip = request.remote_addr or 'unknown'
+        _fail_key = f'{username.lower()}|{_fail_ip}'
         _now = _time.time()
-        _login_fails[uname_key] = [t for t in _login_fails[uname_key]
+        _login_fails[_fail_key] = [t for t in _login_fails[_fail_key]
                                    if _now - t < LOGIN_LOCK_WINDOW]
-        if len(_login_fails[uname_key]) >= LOGIN_LOCK_MAX:
-            flash('Conta temporariamente bloqueada por excesso de tentativas. '
-                  'Tente de novo em ~10 minutos.', 'error')
-            return render_template('login.html')
+        _locked = len(_login_fails[_fail_key]) >= LOGIN_LOCK_MAX
 
-        users = get_users()
-        for uid, u in users.items():
-            if u['username'].lower() == username.lower():
-                if check_password_hash(u['password_hash'], password):
-                    # Mestre pendente de aprovação não pode entrar
-                    if not _master_approved(u):
-                        flash('Sua conta de Mestre está aguardando aprovação do '
-                              'administrador. Você será avisado quando for liberada.', 'error')
-                        return render_template('login.html')
-                    _login_fails.pop(uname_key, None)
-                    user = User(uid, u['username'], u['password_hash'], u['role'], u.get('trainer_data'))
-                    remember = request.form.get('remember') == '1'
-                    login_user(user, remember=remember)
-                    return redirect(url_for('index'))
-        _login_fails[uname_key].append(_now)
-        flash('Usuário ou senha incorretos', 'error')
+        # Mensagem SEMPRE genérica (bloqueado, senha errada ou conta
+        # inexistente dão a mesma resposta) — sem oráculo de enumeração de
+        # usuário nem de "esta conta existe e está bloqueada".
+        _GENERIC = 'Usuário ou senha incorretos'
+
+        if not _locked:
+            users = get_users()
+            for uid, u in users.items():
+                if u['username'].lower() == username.lower():
+                    if check_password_hash(u['password_hash'], password):
+                        # Mestre pendente de aprovação não pode entrar
+                        if not _master_approved(u):
+                            flash('Sua conta de Mestre está aguardando aprovação do '
+                                  'administrador. Você será avisado quando for liberada.', 'error')
+                            return render_template('login.html')
+                        _login_fails.pop(_fail_key, None)
+                        user = User(uid, u['username'], u['password_hash'], u['role'], u.get('trainer_data'))
+                        remember = request.form.get('remember') == '1'
+                        login_user(user, remember=remember)
+                        return redirect(url_for('index'))
+            _login_fails[_fail_key].append(_now)
+        flash(_GENERIC, 'error')
     return render_template('login.html')
 
 @app.route('/register', methods=['GET', 'POST'])
@@ -1351,9 +1374,12 @@ def register():
         return redirect(url_for('login'))
     return render_template('register.html')
 
-@app.route('/logout')
+@app.route('/logout', methods=['POST'])
 @login_required
 def logout():
+    # POST-only: sob GET, um `<img src=".../logout">` num site qualquer
+    # deslogava o usuário (CSRF de logout). O SameSite=Lax + método POST
+    # fecham isso.
     logout_user()
     return redirect(url_for('login'))
 
@@ -2257,7 +2283,7 @@ def toggle_objective(quest_id, obj_idx):
 def save_quest_notes(quest_id):
     """Save player notes on a quest."""
     data = request.json or {}
-    note = data.get('note', '')
+    note = _clean_text(data.get('note'))
     game_state = get_game_state()
     for quest in game_state['quests']:
         if quest['id'] == quest_id:
@@ -2342,8 +2368,8 @@ def master_reset_password(player_id):
     if current_user.role != 'master':
         return jsonify({'error': 'Unauthorized'}), 403
     new_password = (request.json or {}).get('password', '').strip()
-    if not new_password or len(new_password) < 4:
-        return jsonify({'error': 'Senha deve ter pelo menos 4 caracteres'}), 400
+    if not new_password or len(new_password) < 8:
+        return jsonify({'error': 'Senha deve ter pelo menos 8 caracteres'}), 400
     users = get_users()
     if player_id not in users:
         return jsonify({'error': 'Player não encontrado'}), 404
@@ -2905,7 +2931,7 @@ def master_give_pokemon():
     save_users(users)
     _grant_encounter(player_id, base['number'])   # registra na pokédex
 
-    note = str(data.get('note') or '')[:120]
+    note = _clean_text(data.get('note'))
     socketio.emit('gift_received', {
         'kind': 'pokemon',
         'pokemon': {'name': poke['name'], 'nickname': poke.get('nickname'),
@@ -2959,7 +2985,7 @@ def master_capture_test():
     offer = {'number': base['number'], 'name': base['name'], 'level': level,
              'scene_mod': scene_mod, 'dc': dc,
              'shiny': bool(data.get('shiny')),
-             'note': str(data.get('note') or '')[:120]}
+             'note': _clean_text(data.get('note'))}
     gs.setdefault('capture_tests', {})[pid] = offer
     save_game_state(gs)
     socketio.emit('capture_test_offer', offer, room=pid)
@@ -3129,7 +3155,7 @@ def master_give_item():
 
     socketio.emit('gift_received', {
         'kind': 'item', **given,
-        'note': str(data.get('note') or '')[:120],
+        'note': _clean_text(data.get('note')),
         'from': data.get('from') or 'O Mestre',
         'bag': trainer.get('bag'), 'total_money': trainer.get('money'),
     }, room=player_id)
@@ -4088,7 +4114,7 @@ def api_free_roll():
         return jsonify({'error': 'Muitas rolagens em pouco tempo. Aguarde.'}), 429
     data = request.json or {}
     kind = (data.get('kind') or 'die').strip()
-    note = str(data.get('note') or '')[:120]
+    note = _clean_text(data.get('note'))
 
     users = get_users()
     trainer = users.get(current_user.id, {}).get('trainer_data', {})
@@ -4169,7 +4195,7 @@ def master_request_roll():
     player_id = data.get('player_id')
     kind = (data.get('kind') or 'attr').strip()
     target = (data.get('target') or '').strip()
-    note = str(data.get('note') or '')[:120]
+    note = _clean_text(data.get('note'))
 
     users = get_users()
     if not _player_in_master_table(player_id, users, _tid()):
@@ -7186,6 +7212,10 @@ def update_team():
                     level = 5
             p['level'] = level
 
+            # apelido é texto livre do jogador → sanitiza (anti-XSS) e trunca
+            if p.get('nickname'):
+                p['nickname'] = _clean_text(p['nickname'], 30)
+
             # Campos de Potencial são AUTORIDADE DO SERVIDOR (bônus de evolução
             # rolado, bônus do mestre) — o cliente não pode forjá-los.
             for f in ('potential_evo_bonus', 'potential_special', 'training_bonus', 'pp'):
@@ -7260,9 +7290,16 @@ def update_trainer():
                          'skill_profs',
                          'hp_max', 'hp_current', 'proficiencies',
                          'avatar', 'trainerStatPointsUsed']
+        # campos de TEXTO LIVRE do jogador que acabam renderizados via
+        # innerHTML no cliente (nome, notas, raça...) → sanitiza contra XSS
+        _free_text = {'name': 40, 'notes': 2000, 'race': 40, 'background': 60,
+                      'specializations': 200, 'proficiencies': 200}
         for field in allowed_fields:
             if field in data:
-                trainer[field] = data[field]
+                if field in _free_text and isinstance(data[field], str):
+                    trainer[field] = _clean_text(data[field], _free_text[field])
+                else:
+                    trainer[field] = data[field]
         # Atributos do treinador via POINT-BUY (base 10, teto 16, 20 pontos).
         # Se o jogador enviou qualquer um dos 6, valida o conjunto inteiro e
         # rejeita a ficha toda se estourar o orçamento — impede forjar 20 em
@@ -7366,7 +7403,10 @@ def upload_avatar():
     # JPEG also accepted as .jpeg
     if detected == '.jpg' and ext == '.jpeg':
         detected = '.jpeg'
-    if detected is None and ext not in ('.jpg', '.jpeg'):
+    # Sem exceção para .jpg: todo JPEG real começa com \xff\xd8\xff, então
+    # antes a exceção deixava passar conteúdo ARBITRÁRIO com nome .jpg (só
+    # o nosniff segurava). Agora, magic byte que não bate = rejeitado.
+    if detected is None:
         return jsonify({'error': 'Conteúdo do arquivo não corresponde à extensão.'}), 400
 
     # Use absolute path so it works regardless of CWD

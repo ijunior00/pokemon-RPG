@@ -2,6 +2,22 @@
    POKEMON 5E RPG - SHARED JS
    ============================================ */
 
+// 🛡️ escapeHtml: neutraliza HTML em conteúdo VINDO DO USUÁRIO antes de
+// interpolar em template de innerHTML. Sem isto, um jogador podia mandar
+// `<img src=x onerror=...>` num campo de texto (note, apelido, nome) e
+// executar JS na sessão do MESTRE. Envolva toda interpolação de dado de
+// usuário com escapeHtml(...). Definido cedo: player.js/master.js dependem.
+function escapeHtml(s) {
+    if (s == null) return '';
+    return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+window.escapeHtml = escapeHtml;
+
 // Socket.IO connection
 const socket = io();
 
